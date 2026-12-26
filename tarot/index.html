@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Private</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:light-dark(#eef1f0,#15191a);color:light-dark(#1b2422,#e8eeec);font:17px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Malgun Gothic",sans-serif}
+form{width:min(400px,100%);display:grid;gap:14px}
+h1{margin:0;font-size:24px;line-height:1.3}
+input[type=password],input[type=text]{width:100%;font:inherit;font-size:18px;min-height:52px;padding:10px 14px;border:2px solid light-dark(#8fa09b,#5a6a66);border-radius:10px;background:light-dark(#fff,#1f2526);color:inherit}
+label.c{display:flex;gap:10px;align-items:center;min-height:44px}
+label.c input{width:22px;height:22px;flex:none}
+button{font:inherit;font-weight:700;min-height:52px;border:0;border-radius:10px;background:#1f6b57;color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #e0a030;outline-offset:2px}
+#msg{margin:0;min-height:1.6em;color:light-dark(#a3211d,#ff9d94)}
+#msg.info{color:inherit}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1 id="h"></h1>
+  <label for="pw" id="lp"></label>
+  <input type="password" id="pw" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+  <label class="c"><input type="checkbox" id="show"><span id="ls"></span></label>
+  <label class="c"><input type="checkbox" id="keep" checked><span id="lk"></span></label>
+  <button id="go"></button>
+  <p id="msg" role="status"></p>
+</form>
+<script>
+(()=>{
+const SALT='ZAgwfam32X35bzv5D0vNaA==',ITER=600000,KEY='private-site-key-'+SALT.slice(0,8);
+const $=i=>document.getElementById(i),get=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const ko=(get('tarot-lang')||get('game-lang')||navigator.language||'').startsWith('ko');
+const T=ko?{h:'비밀번호를 입력하세요',lp:'비밀번호',ls:'비밀번호 표시',lk:'이 기기에서 기억하기',go:'열기',bad:'비밀번호가 맞지 않아요.',load:'여는 중…',net:'파일을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도하세요.',old:'이 브라우저에서는 열 수 없어요. 최신 브라우저에서 https 주소로 열어 주세요.'}
+ :{h:'パスワードを入力してください',lp:'パスワード',ls:'パスワードを表示',lk:'この端末で記憶する',go:'開く',bad:'パスワードが違います。',load:'開いています…',net:'ファイルを読み込めませんでした。通信を確認して、もう一度お試しください。',old:'このブラウザーでは開けません。最新のブラウザーで、httpsのアドレスから開いてください。'};
+document.documentElement.lang=ko?'ko':'ja';
+for(const k of['h','lp','ls','lk','go'])$(k).textContent=T[k];
+const say=(t,info)=>{$('msg').textContent=t;$('msg').className=info?'info':''};
+const b64=u=>btoa(String.fromCharCode(...u)),un64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+$('show').onchange=e=>{$('pw').type=e.target.checked?'text':'password'};
+if(!window.crypto||!crypto.subtle){say(T.old);$('go').disabled=true;return}
+
+let file=null;
+const load=()=>file||(file=fetch('data.bin').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(b=>new Uint8Array(b)).catch(()=>{file=null;throw new Error('net')}));
+async function derive(pw){
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw.normalize('NFKC')),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:un64(SALT),iterations:ITER},k,512));
+}
+/* data.bin = "ENC1" + IV(16) + HMAC-SHA256(32) + AES-256-CBC。HMACはIVと暗号文にかかる */
+async function open(keys){
+  const d=await load(),mac=d.slice(20,52),ct=d.subarray(52),iv=d.slice(4,20);
+  const signed=new Uint8Array(16+ct.length);signed.set(iv);signed.set(ct,16);
+  const mk=await crypto.subtle.importKey('raw',keys.slice(32),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  if(!await crypto.subtle.verify('HMAC',mk,mac,signed))return null;
+  const ek=await crypto.subtle.importKey('raw',keys.slice(0,32),'AES-CBC',false,['decrypt']);
+  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-CBC',iv},ek,ct));
+}
+/* 中身 = 見出しの長さ(4) + 見出しJSON + 各ファイル。画像とスクリプトはこのページ内だけで使えるURLに変える */
+function run(p){
+  const n=new DataView(p.buffer).getUint32(0,true),dec=new TextDecoder(),list=JSON.parse(dec.decode(p.subarray(4,4+n))),F={};
+  const raw=x=>p.subarray(4+n+x.o,4+n+x.o+x.n),fill=s=>s.replace(/\{\{F:([^}]+)\}\}/g,(m,k)=>F[k]||m);
+  let html='';
+  for(const x of list)if(!/\.(html|js|css)$/.test(x.p))F[x.p]=URL.createObjectURL(new Blob([raw(x)],{type:x.t}));
+  for(const x of list)if(/\.(js|css)$/.test(x.p))F[x.p]=URL.createObjectURL(new Blob([fill(dec.decode(raw(x)))],{type:x.t}));
+  for(const x of list)if(x.p==='index.html')html=fill(dec.decode(raw(x)));
+  window.__F=F;
+  document.open();document.write(html);document.close();
+  addEventListener('hashchange',()=>{if(location.hash==='#lock')location.reload()});
+}
+async function unlock(keys,keep){
+  const p=await open(keys);if(!p)return false;
+  try{keep?localStorage.setItem(KEY,b64(keys)):localStorage.removeItem(KEY)}catch(e){}
+  run(p);return true;
+}
+$('f').onsubmit=async e=>{
+  e.preventDefault();$('go').disabled=true;say(T.load,1);
+  try{if(!await unlock(await derive($('pw').value),$('keep').checked)){say(T.bad);$('pw').select()}}
+  catch(x){say(x.message==='net'?T.net:T.old)}
+  if($('go'))$('go').disabled=false;
+};
+/* アドレスの最後に #lock を付けて開くと、記憶したキーを消す */
+if(location.hash==='#lock'){try{localStorage.removeItem(KEY)}catch(e){}history.replaceState(null,'',location.pathname)}
+const saved=get(KEY);
+if(saved){
+  $('go').disabled=true;say(T.load,1);
+  unlock(un64(saved),true).then(ok=>{if(ok)return;try{localStorage.removeItem(KEY)}catch(e){}say('');$('go').disabled=false;$('pw').focus()},()=>{say(T.net);$('go').disabled=false});
+}else{$('pw').focus();load().catch(()=>{})}
+})();
+</script>
+</body>
+</html>
